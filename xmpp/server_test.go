@@ -471,3 +471,171 @@ func TestDisconnectClosesOnlyThatAccountsStreams(t *testing.T) {
 		t.Fatal("an empty account matches nothing")
 	}
 }
+
+// Simultaneous open between two consoles (research/ps3/matching2-protocol.md §42):
+// Each console opens its RT stream on <cc>.<cc>.np.playstation.net (e.g. pt.pt / gb.gb),
+// while its global own NpId and Matching2 member entry carry <cc>np<res> (pt.np / gb.np).
+// Outgoing firmware stanzas omit from=, so the relay must stamp from= with the sender's
+// NpId-option domain (<cc>.np.np.playstation.net/<res>), not its doubled-country stream
+// domain; otherwise the peer's psid=0 handler creates a second, unreferenced connection.
+// Headless relays that explicitly supply their own stream JID in from= keep it; spoofed
+// or foreign from= values are always overwritten with the sender's NpId-option JID.
+func TestSignalingSimultaneousOpenUsesNpIdOptionDomain(t *testing.T) {
+	const key = "core-key-core-key-core-key-core-key"
+	f := fakecore.New(key)
+	f.AddAccount(fakecore.Account{ID: "ps3", DisplayName: "PS3Test", Country: "PT"})
+	f.AddAccount(fakecore.Account{ID: "pier", DisplayName: "SwitchTest", Country: "GB"})
+	core, e := coreclient.Dial("passthrough:///core", key, f.Serve(t)...)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer core.Close()
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	signer, _ := ticket.New(priv, nil)
+	svc := &community.Service{Core: core, Tickets: signer, Client: "ps3", OS: "ps3"}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ln, e := net.Listen("tcp", "127.0.0.1:0")
+	if e != nil {
+		t.Fatal(e)
+	}
+	go (&Server{Service: svc, PollInterval: 25 * time.Millisecond}).Serve(ctx, ln)
+
+	dial := func(acctID, country, streamDomain, resource string) (net.Conn, *xml.Decoder, string) {
+		t.Helper()
+		acct, e := core.GetAccount(ctx, acctID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		id, err := identity.EnsureNPLink(ctx, core, acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, e := signer.Issue(ticket.Identity{
+			AccountID: id.AccountID, LinkID: id.LinkID, OnlineID: id.OnlineID,
+			Country: country, Service: "IV0001-NPXS01001_00",
+		}, time.Hour)
+		if e != nil {
+			t.Fatal(e)
+		}
+		conn, e := net.Dial("tcp", ln.Addr().String())
+		if e != nil {
+			t.Fatal(e)
+		}
+		reader := bufio.NewReader(conn)
+		d := xml.NewDecoder(reader)
+		write := func(s string) {
+			t.Helper()
+			conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+			if _, e := conn.Write([]byte(s)); e != nil {
+				t.Fatal(e)
+			}
+		}
+		open := `<stream:stream xmlns="jabber:client" xmlns:stream="http://etherx.jabber.org/streams" to="` + streamDomain + `" version="1.0">`
+		write(open)
+		if _, e = streamStart(d); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = nextNode(d); e != nil {
+			t.Fatal(e)
+		}
+		write(`<auth xmlns="` + saslNS + `" mechanism="I5R-TICKET-AUTH">` + base64.StdEncoding.EncodeToString(raw) + `</auth>`)
+		if _, e = nextNode(d); e != nil {
+			t.Fatal(e)
+		}
+		d = xml.NewDecoder(reader)
+		write(open)
+		if _, e = streamStart(d); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = nextNode(d); e != nil {
+			t.Fatal(e)
+		}
+		write(`<iq type="set" id="bind"><bind xmlns="` + bindNS + `"><resource>` + resource + `</resource></bind></iq>`)
+		return conn, d, id.OnlineID
+	}
+	waitIQ := func(conn net.Conn, d *xml.Decoder, id string) node {
+		t.Helper()
+		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		for i := 0; i < 100; i++ {
+			n, e := nextNode(d)
+			if e != nil {
+				t.Fatal(e)
+			}
+			if n.Name.Local == "iq" && n.attr("id") == id {
+				return n
+			}
+		}
+		t.Fatalf("no iq %s", id)
+		return node{}
+	}
+	write := func(conn net.Conn, s string) {
+		t.Helper()
+		conn.SetWriteDeadline(time.Now().Add(3 * time.Second))
+		if _, e := conn.Write([]byte(s)); e != nil {
+			t.Fatal(e)
+		}
+	}
+
+	ps3Conn, ps3Dec, ps3ID := dial("ps3", "pt", "pt.pt.np.playstation.net", "ps3")
+	defer ps3Conn.Close()
+	pierConn, pierDec, pierID := dial("pier", "gb", "gb.gb.np.playstation.net", "ps3")
+	defer pierConn.Close()
+
+	// Bind reply keeps the stream domain as before.
+	if b := waitIQ(ps3Conn, ps3Dec, "bind"); !strings.Contains(encoded(b), ps3ID+"@pt.pt.np.playstation.net/ps3") {
+		t.Fatalf("bind jid changed: %s", encoded(b))
+	}
+	if b := waitIQ(pierConn, pierDec, "bind"); !strings.Contains(encoded(b), pierID+"@gb.gb.np.playstation.net/ps3") {
+		t.Fatalf("bind jid changed: %s", encoded(b))
+	}
+
+	ps3OptJID := ps3ID + "@pt.np.np.playstation.net/ps3"
+	pierOptJID := pierID + "@gb.np.np.playstation.net/ps3"
+
+	// Simultaneous open: both consoles omit from= and send psid="0" offers toward the peer's NpId-option JID.
+	write(ps3Conn, `<iq type="set" id="ps3-off" to="`+pierOptJID+`"><query xmlns="`+udpp2pNS+`" action="offer" sid="48959" psid="0" skey="000102030405060708090a0b0c0d0e0f" nattype="2"><candidate type="local" address="10.87.0.11" port="3658"/></query></iq>`)
+	write(pierConn, `<iq type="set" id="pier-off" to="`+ps3OptJID+`"><query xmlns="`+udpp2pNS+`" action="offer" sid="14471" psid="0" skey="101112131415161718191a1b1c1d1e1f" nattype="2"><candidate type="local" address="10.87.0.2" port="3658"/></query></iq>`)
+
+	gotByPier := waitIQ(pierConn, pierDec, "ps3-off")
+	if gotByPier.attr("from") != ps3OptJID || gotByPier.attr("to") != pierOptJID {
+		t.Fatalf("ps3->pier offer: from=%q to=%q, want from=%q to=%q", gotByPier.attr("from"), gotByPier.attr("to"), ps3OptJID, pierOptJID)
+	}
+	gotByPS3 := waitIQ(ps3Conn, ps3Dec, "pier-off")
+	if gotByPS3.attr("from") != pierOptJID || gotByPS3.attr("to") != ps3OptJID {
+		t.Fatalf("pier->ps3 offer: from=%q to=%q, want from=%q to=%q", gotByPS3.attr("from"), gotByPS3.attr("to"), pierOptJID, ps3OptJID)
+	}
+
+	// Bare firmware result acks without from= also carry the NpId-option domain.
+	write(ps3Conn, `<iq type="result" id="pier-off" to="`+pierOptJID+`"/>`)
+	write(pierConn, `<iq type="result" id="ps3-off" to="`+ps3OptJID+`"/>`)
+	if ack := waitIQ(pierConn, pierDec, "pier-off"); ack.attr("type") != "result" || ack.attr("from") != ps3OptJID {
+		t.Fatalf("ps3 bare ack: %+v", ack)
+	}
+	if ack := waitIQ(ps3Conn, ps3Dec, "ps3-off"); ack.attr("type") != "result" || ack.attr("from") != pierOptJID {
+		t.Fatalf("pier bare ack: %+v", ack)
+	}
+
+	// Netinfo get/result without from= carries the NpId-option domain too.
+	write(pierConn, `<iq type="get" id="ni1" to="`+ps3OptJID+`"><query xmlns="`+netinfoNS+`"/></iq>`)
+	if ni := waitIQ(ps3Conn, ps3Dec, "ni1"); ni.attr("from") != pierOptJID {
+		t.Fatalf("netinfo from=%q, want %q", ni.attr("from"), pierOptJID)
+	}
+
+	// Compatibility with headless Go relays (minecraft/terraria ps3join): an explicit self-owned stream JID in from=
+	// is preserved so relays whose Matching2 login 0x0b carries <cc><cc>ps3 still match on the host console.
+	pierStreamJID := pierID + "@gb.gb.np.playstation.net/ps3"
+	write(pierConn, `<iq type="set" id="relay-off" to="`+ps3OptJID+`" from="`+pierStreamJID+`"><query xmlns="`+udpp2pNS+`" action="offer" sid="14472" psid="48959" skey="101112131415161718191a1b1c1d1e1f" nattype="1"/></iq>`)
+	if relay := waitIQ(ps3Conn, ps3Dec, "relay-off"); relay.attr("from") != pierStreamJID {
+		t.Fatalf("explicit self stream from=%q, want %q", relay.attr("from"), pierStreamJID)
+	}
+
+	// Spoofed or foreign from= values are never trusted and are replaced with the sender's NpId-option JID.
+	for i, badFrom := range []string{ps3OptJID, pierID + "@evil.playstation.net/ps3", pierID + "@xx.yy.np.playstation.net/ps3", pierID + "@gb.gb.np.playstation.net/other"} {
+		id := "spoof-" + string(rune('a'+i))
+		write(pierConn, `<iq type="set" id="`+id+`" to="`+ps3OptJID+`" from="`+badFrom+`"><query xmlns="`+udpp2pNS+`" action="activated" sid="14471" psid="48959"/></iq>`)
+		if got := waitIQ(ps3Conn, ps3Dec, id); got.attr("from") != pierOptJID {
+			t.Fatalf("spoof %q became from=%q, want %q", badFrom, got.attr("from"), pierOptJID)
+		}
+	}
+}

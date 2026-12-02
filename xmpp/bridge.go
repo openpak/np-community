@@ -140,7 +140,7 @@ func (s *Server) recordSignal(from *client, n node, to string) bool {
 		return false
 	}
 	e := signalEvent{Game: h.game, Kind: "signal", Native: from.id.OnlineID, Account: from.id.AccountID,
-		Data: map[string]string{"to": to, "from": from.jid, "type": n.attr("type"), "id": n.attr("id"), "stanza": encoded(n)}}
+		Data: map[string]string{"to": to, "from": from.signalingFrom(n.attr("from")), "type": n.attr("type"), "id": n.attr("id"), "stanza": encoded(n)}}
 	s.bridge.mu.Lock()
 	s.bridge.seq++
 	e.Seq, e.Time = s.bridge.seq, time.Now().UTC()

@@ -173,7 +173,9 @@ func (c *client) run(parent context.Context) {
 	if len(domain) > 128 || !strings.HasSuffix(domain, ".playstation.net") {
 		return
 	}
+	c.stateMu.Lock()
 	c.jid = id.OnlineID + "@" + domain + "/ps3"
+	c.stateMu.Unlock()
 	if c.send(`<stream:stream xmlns="jabber:client" xmlns:stream="http://etherx.jabber.org/streams" from=`+attr(domain)+` id="openpak-session" version="1.0"><stream:features><bind xmlns="`+bindNS+`"/><session xmlns="`+sessionNS+`"/></stream:features>`) != nil {
 		return
 	}
@@ -218,6 +220,61 @@ func (r *idleReader) Read(p []byte) (int, error) {
 }
 func (c *client) authFailure() { c.send(`<failure xmlns="` + saslNS + `"><not-authorized/></failure>`) }
 
+var signalingDomainPattern = regexp.MustCompile(`^[a-z]{2}\.[a-z]{2}\.np\.playstation\.net$`)
+
+// signalingJID returns the console's NpId-option JID (<online>@<cc>.np.np.playstation.net/<res>).
+// Firmware 4.93 opens its RT stream to <cc>.<cc>.np.playstation.net, while its own global NpId
+// carries options <cc>np<res> (matching2-protocol.md §41-§42). Stamping the stream domain into
+// forwarded signaling from= breaks simultaneous open between consoles because the peer's
+// activated connection keys on <cc>np<res>.
+func (c *client) signalingJID() string {
+	c.stateMu.Lock()
+	jid, online, country := c.jid, c.id.OnlineID, c.id.Country
+	c.stateMu.Unlock()
+	bare, res, hasRes := strings.Cut(jid, "/")
+	if !hasRes || res == "" {
+		res = "ps3"
+	}
+	user, streamDomain, hasDom := strings.Cut(bare, "@")
+	if online == "" {
+		online = user
+	}
+	cc := strings.ToLower(strings.TrimSpace(country))
+	if len(cc) == 2 && cc[0] >= 'a' && cc[0] <= 'z' && cc[1] >= 'a' && cc[1] <= 'z' {
+		return online + "@" + cc + ".np.np.playstation.net/" + res
+	}
+	if hasDom && signalingDomainPattern.MatchString(streamDomain) && streamDomain[0:2] == streamDomain[3:5] {
+		return online + "@" + streamDomain[0:2] + ".np.np.playstation.net/" + res
+	}
+	if jid != "" {
+		return jid
+	}
+	return online + "@" + community.Country(country) + ".np.np.playstation.net/" + res
+}
+
+// signalingFrom chooses the authenticated from= JID for a forwarded signaling stanza.
+// Real consoles omit from= on outgoing sets/results and receive their NpId-option JID.
+// A client that explicitly supplies a self-owned from= matching its bound stream JID
+// (e.g. headless relays whose Matching2 login 0x0b uses <cc><cc>ps3) keeps it; spoofed
+// identities or foreign domains are always replaced with the NpId-option JID.
+func (c *client) signalingFrom(supplied string) string {
+	optJID := c.signalingJID()
+	if supplied == "" || supplied == optJID {
+		return optJID
+	}
+	c.stateMu.Lock()
+	streamJID := c.jid
+	c.stateMu.Unlock()
+	if supplied == streamJID {
+		if bare, _, ok := strings.Cut(supplied, "/"); ok {
+			if _, dom, ok := strings.Cut(bare, "@"); ok && signalingDomainPattern.MatchString(dom) {
+				return supplied
+			}
+		}
+	}
+	return optJID
+}
+
 // forwardSignaling routes an NP signaling stanza (netinfo/udpp2p, any iq type including result/error)
 // to the connected client it is addressed to, as the RT service does between consoles. It reports
 // whether the stanza was handled: an unaddressed or server-local stanza falls through to the handlers.
@@ -235,8 +292,11 @@ func (c *client) forwardSignaling(n node) bool {
 			continue
 		}
 		o.stateMu.Lock()
-		jid, online := o.jid, o.id.OnlineID
+		bound, jid, online := o.bound, o.jid, o.id.OnlineID
 		o.stateMu.Unlock()
+		if !bound {
+			continue
+		}
 		bare := strings.SplitN(jid, "/", 2)[0]
 		if to == jid || to == bare || to == online || strings.HasPrefix(to, online+"@") {
 			peer = o
@@ -247,22 +307,23 @@ func (c *client) forwardSignaling(n node) bool {
 	if peer == nil {
 		return c.s.recordSignal(c, n, to) // toward a bridged host (bridge.go): kept and logged in full, not answered; any other stanza falls through
 	}
+	from := c.signalingFrom(n.attr("from"))
 	out := n
 	out.Attrs = append([]xml.Attr(nil), n.Attrs...)
 	found := false
 	for i, a := range out.Attrs {
 		if a.Name.Local == "from" {
-			out.Attrs[i].Value, found = c.jid, true
+			out.Attrs[i].Value, found = from, true
 		}
 	}
 	if !found {
-		out.Attrs = append(out.Attrs, xml.Attr{Name: xml.Name{Local: "from"}, Value: c.jid})
+		out.Attrs = append(out.Attrs, xml.Attr{Name: xml.Name{Local: "from"}, Value: from})
 	}
 	if err := peer.send(encoded(out)); err != nil {
-		c.s.Log.Info("NP signaling forward failed", "from", c.id.OnlineID, "to", to, "error", err)
+		c.s.Log.Info("NP signaling forward failed", "from", from, "to", to, "error", err)
 		return true
 	}
-	c.s.Log.Info("NP signaling forwarded", "from", c.id.OnlineID, "to", to, "type", n.attr("type"))
+	c.s.Log.Info("NP signaling forwarded", "from", from, "to", to, "type", n.attr("type"))
 	return true
 }
 
@@ -299,11 +360,12 @@ func (c *client) handle(ctx context.Context, n node) error {
 			if len(resource) > 4 || strings.ContainsAny(resource, "/@\x00") {
 				return c.iqError(n, "bad-request")
 			}
-			c.jid = strings.SplitN(c.jid, "/", 2)[0] + "/" + resource
 			c.stateMu.Lock()
+			c.jid = strings.SplitN(c.jid, "/", 2)[0] + "/" + resource
 			c.bound = true
+			boundJID := c.jid
 			c.stateMu.Unlock()
-			return c.iq(n, `<bind xmlns="`+bindNS+`"><jid>`+escaped(c.jid)+`</jid></bind>`)
+			return c.iq(n, `<bind xmlns="`+bindNS+`"><jid>`+escaped(boundJID)+`</jid></bind>`)
 		}
 		if !c.bound {
 			return c.iqError(n, "not-authorized")
