@@ -1,6 +1,6 @@
 // matching2-recorder accepts the PS3 Matching2 agent connections (plain TCP
 // and RSA-kex TLS) and records every byte the console sends. It writes to a client only for commands
-// reply.go implements, and only for titles listed in M2_PASSPHRASES. Run it only while capturing (private protocol notes).
+// reply.go implements, and only for titles listed in M2_PASSPHRASES. Run it only while capturing protocol traffic.
 package main
 
 import (

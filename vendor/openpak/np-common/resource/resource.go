@@ -6,8 +6,8 @@ import (
 	"fmt"
 )
 
-// VSH reads a 65-byte signature comment plus LF before the XML. The MAC covers
-// only the XML, zero-padded to a 64-byte boundary (firmware_fn / 0022c698).
+// The client reads a 65-byte signature comment plus LF before the XML. The MAC covers
+// only the XML, zero-padded to a 64-byte boundary.
 func Sign(body, key []byte) []byte {
 	padded := make([]byte, (len(body)+63)&^63)
 	copy(padded, body)

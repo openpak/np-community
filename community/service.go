@@ -40,7 +40,7 @@ type Service struct {
 	MatchingAgent  string   // NP_MATCHING_AGENT "host:port"; empty = Matching2 maintenance
 	ResourceKey    []byte   // owner-local firmware resource compatibility key (trophy, vsh verify mode 5)
 	MatchingTitles []string // NP_MATCHING_AGENT_TITLES: titles the agent serves; empty = all
-	MatchingKey    []byte   // the Matching2 discovery resource's own key (vsh verify mode 3, firmware slot offset ^ 0x7f); falls back to ResourceKey
+	MatchingKey    []byte   // the Matching2 discovery resource's own key (verify mode 3); falls back to ResourceKey
 	Client, OS     string
 	AvatarBaseURL  string
 	Settings       SettingsStore // message settings; nil answers result ff

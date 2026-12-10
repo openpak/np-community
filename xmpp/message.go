@@ -30,7 +30,7 @@ const (
 var textElems = map[string]bool{"subject": true, "body": true}
 
 // handleMessage routes a friend message (sceNpBasicSendMessage and game invitations share the
-// <message> stanza; see private protocol notes) into the core-neutral chat service.
+// <message> stanza) into the core-neutral chat service.
 // The sender is authenticated by the stream, so a client-supplied `from` and any <x xmlns=stored>
 // marker are discarded. Chat accepts friends only (the core's answer); the recipient's own network
 // delivers it, whether or not they are connected.

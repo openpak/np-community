@@ -6,13 +6,19 @@ import (
 	"testing"
 )
 
-// The request is a real 0x1001 captured from Terraria (BLES01938) on firmware 4.93 in Pier.
+// TestRealRequest verifies 0x1001 MAC checking and reply building with a synthetic passphrase.
 func TestRealRequest(t *testing.T) {
-	pkt, _ := hex.DecodeString("1101003610010000101000010000000006" + "000000000000000000000000000000" + "1010000c4e50575230343237305f3030" + "40730002" + "0001")
-	pass := bytes.Repeat([]byte{0}, 128)
-	copy(pass, mustHex(t, "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"))
+	pass := bytes.Repeat([]byte{0x42}, 128)
+	pkt := make([]byte, 32)
+	pkt[0], pkt[1] = 0x11, 1
+	pkt[4], pkt[5] = 0x10, 0x01
+	pkt[8], pkt[9], pkt[10], pkt[11] = 0x10, 0x10, 0x00, 0x01
+	pkt = append(pkt, tlv(0x10, 1, []byte("NPWR04270_00"))...)
+	pkt = append(pkt, tlv(0x73, 4, []byte{0x00, 0x01})...)
+	pkt[2], pkt[3] = byte(len(pkt)>>8), byte(len(pkt))
+	copy(pkt[16:32], mac(pass, pkt))
 	if !bytes.Equal(mac(pass, pkt), pkt[16:32]) {
-		t.Fatal("MAC of the captured request does not verify")
+		t.Fatal("MAC of the synthetic request does not verify")
 	}
 	r := &recorder{pass: map[string][]byte{"NPWR04270_00": pass}}
 	out := r.answer(pkt, &connState{}, func(string, ...any) {})

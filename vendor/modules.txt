@@ -164,6 +164,7 @@ google.golang.org/protobuf/types/known/durationpb
 google.golang.org/protobuf/types/known/timestamppb
 # openpak/np-common v0.0.0 => ../np-common
 ## explicit; go 1.26.0
+openpak/np-common/capture
 openpak/np-common/coreclient
 openpak/np-common/events
 openpak/np-common/fakecore

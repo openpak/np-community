@@ -32,11 +32,9 @@ import (
 	"openpak/np-community/community"
 )
 
-// Namespaces and values of a real PS3 Minecraft hosting presence. Proof: the 2026-11-11 stanzas np-community relayed from the owner's real PS3
-// (private capture log, capture2.log: stanzatype, ext with the blob inline as base64, presence mode=game with objectId,
-// localName, localLang, gameSpecified) and the sign-in presence logged at 15:55:04 (capture-discovery.log). GUESSED: the product id of
-// other regions (only the EU NPEB01899_00 is known), the gameSpecified text (the real one read "Playing Alone - Enjoying the view!" with a lone
-// host; what it says with several players is unknown), localLang (18 in both captures).
+// Namespaces and values of a console Minecraft hosting presence as observed on the wire (stanzatype, ext with the
+// blob inline as base64, presence mode=game with objectId, localName, localLang, gameSpecified). GUESSED: the product
+// id of other regions (only EU NPEB01899_00 is confirmed), and multi-player gameSpecified strings.
 const (
 	nsStanza  = "http://playstation.net/np/rt/stanzatype"
 	nsExt     = "http://playstation.net/np/rt/ext"

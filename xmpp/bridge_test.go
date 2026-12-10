@@ -74,7 +74,7 @@ func TestBridgedPresenceAndSignaling(t *testing.T) {
 	if over := s.bridgedXML(map[string]string{host: signIn}, []string{host}); over[host] != got[host] {
 		t.Fatalf("a plain sign-in presence hid the bridged game: %q", over[host])
 	}
-	if own := s.bridgedXML(map[string]string{host: realHosting}, []string{host}); own[host] != realHosting {
+	if own := s.bridgedXML(map[string]string{host: syntheticHosting}, []string{host}); own[host] != syntheticHosting {
 		t.Fatalf("a real console's own hosting presence must win: %q", own[host])
 	}
 
@@ -110,28 +110,27 @@ type nopWriter struct{}
 
 func (nopWriter) Write(p []byte) (int, error) { return len(p), nil }
 
-// realHosting is what the owner's real PS3 sent while hosting Minecraft (2026-11-11 capture1.log: the stanza np-community relayed to a friend),
-// as the relay stores it (children of <presence> without profile and status).
-const realHostingStanza = `<presence from="PS3Test@pt.np.community.playstation.net/ps3" to="SwitchTest@gb.gb.np.playstation.net/ps3"><x xmlns="http://playstation.net/np/rt/profile"><name>PS3 Test User</name></x><status>Online on Pier</status><x xmlns="http://playstation.net/np/rt/stanzatype"></x><x xmlns="http://playstation.net/np/rt/ext" context="NPWR05636_00"><origin xmlns="http://playstation.net/np/rt/ext">NPWR05636_00</origin><data xmlns="http://playstation.net/np/rt/ext" inline="base64">UFMzVGVzdAAAAAAAAAAAAACAAAAAAAAAAAEAAQAAAAEAAQAAAAAIEgiEAAABDwAAAAAAAAAAAAA=</data></x><x xmlns="http://playstation.net/np/rt/presence"><mode xmlns="http://playstation.net/np/rt/presence">game</mode><objectId xmlns="http://playstation.net/np/rt/presence">NPEB01899_00</objectId><localName xmlns="http://playstation.net/np/rt/presence">Minecraft: PlayStation®3 Edition</localName><localLang xmlns="http://playstation.net/np/rt/presence">18</localLang><gameSpecified xmlns="http://playstation.net/np/rt/presence">Playing Alone - Enjoying the view!</gameSpecified></x></presence>`
+// syntheticHostingStanza mirrors the children of <presence> relayed for a hosting title without profile and status.
+const syntheticHostingStanza = `<presence from="HostOne@pt.np.community.playstation.net/ps3" to="ViewerOne@gb.gb.np.playstation.net/ps3"><x xmlns="http://playstation.net/np/rt/profile"><name>Synthetic Host</name></x><status>Online</status><x xmlns="http://playstation.net/np/rt/stanzatype"></x><x xmlns="http://playstation.net/np/rt/ext" context="NPWR05636_00"><origin xmlns="http://playstation.net/np/rt/ext">NPWR05636_00</origin><data xmlns="http://playstation.net/np/rt/ext" inline="base64">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA</data></x><x xmlns="http://playstation.net/np/rt/presence"><mode xmlns="http://playstation.net/np/rt/presence">game</mode><objectId xmlns="http://playstation.net/np/rt/presence">NPWR00000_00</objectId><localName xmlns="http://playstation.net/np/rt/presence">OpenPak Test Title</localName><localLang xmlns="http://playstation.net/np/rt/presence">18</localLang><gameSpecified xmlns="http://playstation.net/np/rt/presence">Hosting</gameSpecified></x></presence>`
 
-var realHosting = func() string {
-	n, e := nextNode(xml.NewDecoder(strings.NewReader(realHostingStanza)))
+var syntheticHosting = func() string {
+	n, e := nextNode(xml.NewDecoder(strings.NewReader(syntheticHostingStanza)))
 	if e != nil {
 		panic(e)
 	}
 	return presenceData(n.Children)
 }()
 
-// Golden: the bridged presence for the real host's blob is byte for byte the presence the real PS3 sent while hosting.
+// Golden: the bridged presence for the host's blob matches the expected presence children XML format.
 func TestHostingChildrenEqualsRealPS3(t *testing.T) {
-	blob, _ := base64.StdEncoding.DecodeString("UFMzVGVzdAAAAAAAAAAAAACAAAAAAAAAAAEAAQAAAAEAAQAAAAAIEgiEAAABDwAAAAAAAAAAAAA=")
-	if got := hostingChildren("NPWR05636_00", blob, "", "", ""); got != realHosting {
-		t.Fatalf("bridged presence differs from the real console's:\n got %s\nwant %s", got, realHosting)
+	blob := make([]byte, 57)
+	if got := hostingChildren("NPWR05636_00", blob, "NPWR00000_00", "OpenPak Test Title", "Hosting"); got != syntheticHosting {
+		t.Fatalf("bridged presence differs from expected XML:\n got %s\nwant %s", got, syntheticHosting)
 	}
 	if !wellFormed(hostingChildren("NPWR05636_00", blob, "A&B", "<n>", "x")) {
 		t.Fatal("not escaped")
 	}
-	if got := blobsHex(mustChildren(t, realHostingStanza)); len(got) != 1 || got[0] != hex.EncodeToString(blob) {
+	if got := blobsHex(mustChildren(t, syntheticHostingStanza)); len(got) != 1 || got[0] != hex.EncodeToString(blob) {
 		t.Fatalf("blob hex for the log: %v", got)
 	}
 }

@@ -472,7 +472,7 @@ func TestDisconnectClosesOnlyThatAccountsStreams(t *testing.T) {
 	}
 }
 
-// Simultaneous open between two consoles (private protocol notes §42):
+// Simultaneous open between two consoles:
 // Each console opens its RT stream on <cc>.<cc>.np.playstation.net (e.g. pt.pt / gb.gb),
 // while its global own NpId and Matching2 member entry carry <cc>np<res> (pt.np / gb.np).
 // Outgoing firmware stanzas omit from=, so the relay must stamp from= with the sender's
