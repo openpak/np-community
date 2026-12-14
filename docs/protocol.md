@@ -89,6 +89,11 @@ the account has a stream open the message is written to every open stream at onc
 pending. Per-account delivery state is `np_chat_cursor` (highest delivered chat id; an account gets its row at its first message
 event, so pre-existing chat history is never pushed to a console).
 
+Temporary delivery failures keep the follower position before the failed event and wait
+for the configured poll interval before retrying, even when the event page is full.
+The wait stops when the follower is canceled. After a failed core poll, one recovery
+log is emitted when polling succeeds again, without account or message identifiers.
+
 **Replay**: on the recipient's `<iq><fetch xmlns="http://playstation.net/np/rt/stored"/></iq>` (and ahead of any live message)
 everything after the cursor is sent oldest first with `<x xmlns=".../stored" id=<chat id> stamp=<sent_at> expire=<sent_at + 30 days> delay="1"/>`;
 the cursor advances per message written. At most 100 (newest) are replayed; older and expired (30 days) ones are skipped.

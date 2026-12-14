@@ -45,17 +45,25 @@ func (s *Server) FollowChat(ctx context.Context, core Poller, interval time.Dura
 		version = s.fastForward(ctx, core, interval)
 	}
 	s.Log.Info("chat follower started", "since_version", version)
+	pollFailed := false
 	for ctx.Err() == nil {
 		evs, err := core.PollEvents(ctx, version, followBatch)
 		if err != nil {
 			s.Log.Warn("chat follower: poll failed", "error", err)
+			pollFailed = true
 			sleep(ctx, interval)
 			continue
 		}
+		if pollFailed {
+			s.Log.Info("chat follower: poll recovered")
+			pollFailed = false
+		}
+		retryDelivery := false
 		for _, e := range evs {
 			if e.Type == "message" {
 				if err := s.onMessageEvent(ctx, e); err != nil && (errors.Is(err, community.ErrChatUnavailable) || errors.Is(err, coreclient.ErrUnavailable)) {
 					s.Log.Warn("chat follower: delivery failed, will retry", "account", e.AccountID, "message", e.SubjectID, "error", err)
+					retryDelivery = true
 					break
 				} else if err != nil {
 					s.Log.Warn("chat follower: message skipped", "account", e.AccountID, "message", e.SubjectID, "error", err)
@@ -66,7 +74,7 @@ func (s *Server) FollowChat(ctx context.Context, core Poller, interval time.Dura
 				s.Log.Warn("chat follower: save position failed", "error", err)
 			}
 		}
-		if len(evs) < followBatch {
+		if retryDelivery || len(evs) < followBatch {
 			sleep(ctx, interval)
 		}
 	}
@@ -74,12 +82,18 @@ func (s *Server) FollowChat(ctx context.Context, core Poller, interval time.Dura
 
 func (s *Server) fastForward(ctx context.Context, core Poller, interval time.Duration) uint64 {
 	var version uint64
+	pollFailed := false
 	for ctx.Err() == nil {
 		evs, err := core.PollEvents(ctx, version, followBatch)
 		if err != nil {
 			s.Log.Warn("chat follower: poll failed", "error", err)
+			pollFailed = true
 			sleep(ctx, interval)
 			continue
+		}
+		if pollFailed {
+			s.Log.Info("chat follower: poll recovered")
+			pollFailed = false
 		}
 		if len(evs) > 0 {
 			version = evs[len(evs)-1].Version
