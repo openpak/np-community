@@ -13,4 +13,4 @@ permissions:
 
 jobs:
   lint:
-    uses: openpak/.github/.github/workflows/dedup-lint.yml@main
+    uses: openpak/.github/.github/workflows/dedup-lint.yml@85e432a8d6b109f5a4ae2a35a953036068ab4175 # main
