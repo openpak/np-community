@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.17 - 2026-12-15
+
+- Chat follower: wait for the configured poll interval after a temporary delivery failure even when the event page is full, keep the failed event eligible for retry, and log poll recovery once without account or message identifiers (`#2`).
+
 ## 0.4.16 - 2026-12-15
 
 - RT stream: restrict `netinfo`, `udpp2p`, and signaling `result`/`error` IQ forwarding to authorized peers (friends on the roster with interaction allowed, peers sharing an active room/session when tracked, or one-time replies to a live pending signaling IQ ID sent by the recipient to the sender). Reject unauthorized stranger signaling with an XMPP `<iq type="error">` (`forbidden`).
