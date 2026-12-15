@@ -335,6 +335,7 @@ func TestSignalingForwardedBetweenClients(t *testing.T) {
 	f := fakecore.New(key)
 	f.AddAccount(fakecore.Account{ID: "a", Email: "a@example.org", Password: "pw", DisplayName: "Alice", Country: "US"})
 	f.AddAccount(fakecore.Account{ID: "b", DisplayName: "Bob", Country: "GB"})
+	f.AddFriend("a", "b")
 	core, e := coreclient.Dial("passthrough:///core", key, f.Serve(t)...)
 	if e != nil {
 		t.Fatal(e)
@@ -485,6 +486,7 @@ func TestSignalingSimultaneousOpenUsesNpIdOptionDomain(t *testing.T) {
 	f := fakecore.New(key)
 	f.AddAccount(fakecore.Account{ID: "ps3", DisplayName: "PS3Test", Country: "PT"})
 	f.AddAccount(fakecore.Account{ID: "pier", DisplayName: "SwitchTest", Country: "GB"})
+	f.AddFriend("ps3", "pier")
 	core, e := coreclient.Dial("passthrough:///core", key, f.Serve(t)...)
 	if e != nil {
 		t.Fatal(e)

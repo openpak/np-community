@@ -20,15 +20,29 @@ import (
 	"openpak/np-community/community"
 )
 
+type pendingSignalKey struct {
+	fromAcct string
+	toAcct   string
+	id       string
+}
+
+const (
+	pendingSignalTTL = 60 * time.Second
+	pendingSignalMax = 4096
+)
+
 type Server struct {
 	Service           *community.Service
 	Log               *slog.Logger
 	PollInterval      time.Duration
 	KeepAliveInterval time.Duration
-	mu                sync.Mutex
-	bridge            bridgeState
-	clients           map[*client]struct{}
-	locks             accountLocks
+	// ShareRoom optionally reports whether two accounts currently share an active matchmaking room/session.
+	ShareRoom func(ctx context.Context, accountA, accountB string) bool
+	mu        sync.Mutex
+	bridge    bridgeState
+	clients   map[*client]struct{}
+	pending   map[pendingSignalKey]time.Time
+	locks     accountLocks
 }
 type client struct {
 	s                *Server
@@ -275,9 +289,124 @@ func (c *client) signalingFrom(supplied string) string {
 	return optJID
 }
 
+func (s *Server) log() *slog.Logger {
+	s.mu.Lock()
+	l := s.Log
+	s.mu.Unlock()
+	if l != nil {
+		return l
+	}
+	return slog.Default()
+}
+
+func (s *Server) recordPendingSignal(fromAcct, toAcct, id string) {
+	if fromAcct == "" || toAcct == "" || id == "" {
+		return
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pending == nil {
+		s.pending = map[pendingSignalKey]time.Time{}
+	}
+	for k, exp := range s.pending {
+		if !now.Before(exp) {
+			delete(s.pending, k)
+		}
+	}
+	if len(s.pending) >= pendingSignalMax {
+		// Evict the earliest-expiring entry to keep pending signaling bounded.
+		var oldest pendingSignalKey
+		var oldestExp time.Time
+		first := true
+		for k, exp := range s.pending {
+			if first || exp.Before(oldestExp) {
+				oldest, oldestExp, first = k, exp, false
+			}
+		}
+		if !first {
+			delete(s.pending, oldest)
+		}
+	}
+	s.pending[pendingSignalKey{fromAcct: fromAcct, toAcct: toAcct, id: id}] = now.Add(pendingSignalTTL)
+}
+
+func (s *Server) consumePendingSignal(origFromAcct, origToAcct, id string) bool {
+	if origFromAcct == "" || origToAcct == "" || id == "" {
+		return false
+	}
+	now := time.Now()
+	key := pendingSignalKey{fromAcct: origFromAcct, toAcct: origToAcct, id: id}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	exp, ok := s.pending[key]
+	if !ok {
+		return false
+	}
+	delete(s.pending, key)
+	return now.Before(exp)
+}
+
+func (c *client) hasRosterFriend(account string) bool {
+	c.stateMu.Lock()
+	_, ok := c.roster[account]
+	c.stateMu.Unlock()
+	return ok
+}
+
+func (c *client) canSignalPeer(peer *client, kind, id string) bool {
+	c.stateMu.Lock()
+	senderAcct := c.id.AccountID
+	c.stateMu.Unlock()
+	peer.stateMu.Lock()
+	peerAcct := peer.id.AccountID
+	peer.stateMu.Unlock()
+	if senderAcct == "" || peerAcct == "" {
+		return false
+	}
+	// If this is a reply (result/error) to a live pending signaling IQ originally sent by peer to c, authorize and consume it.
+	if (kind == "result" || kind == "error") && c.s.consumePendingSignal(peerAcct, senderAcct, id) {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// Check active shared room/session when tracked.
+	if c.s.ShareRoom != nil && c.s.ShareRoom(ctx, senderAcct, peerAcct) {
+		return true
+	}
+	// Check canonical friendship + interaction permission via Core when available; otherwise fall back to cached roster.
+	if c.s.Service != nil && c.s.Service.Core != nil {
+		friends, err := c.s.Service.Core.Friends(ctx, senderAcct)
+		if err != nil {
+			return false
+		}
+		isFriend := false
+		for _, f := range friends {
+			if f.AccountId == peerAcct {
+				isFriend = true
+				break
+			}
+		}
+		if !isFriend {
+			return false
+		}
+		allowed, err := c.s.Service.Core.CanInteract(ctx, senderAcct, peerAcct)
+		return err == nil && allowed
+	}
+	return c.hasRosterFriend(peerAcct) || peer.hasRosterFriend(senderAcct)
+}
+
+func (c *client) signalingError(n node, condition string) error {
+	fromAttr := ""
+	if to := n.attr("to"); to != "" {
+		fromAttr = ` from=` + attr(to)
+	}
+	return c.send(`<iq type="error"` + fromAttr + ` id=` + attr(n.attr("id")) + `><error type="cancel"><` + condition + ` xmlns="` + stanzaNS + `"/></error></iq>`)
+}
+
 // forwardSignaling routes an NP signaling stanza (netinfo/udpp2p, any iq type including result/error)
-// to the connected client it is addressed to, as the RT service does between consoles. It reports
-// whether the stanza was handled: an unaddressed or server-local stanza falls through to the handlers.
+// to the connected client it is addressed to, restricted to authorized peers (friends on the roster,
+// peers sharing an active room/session, or replies to a live pending signaling IQ).
 func (c *client) forwardSignaling(n node) bool {
 	to := n.attr("to")
 	// Bare result/error acks (real firmware acks udpp2p offers without a query child) route like queries.
@@ -307,6 +436,14 @@ func (c *client) forwardSignaling(n node) bool {
 	if peer == nil {
 		return c.s.recordSignal(c, n, to) // toward a bridged host (bridge.go): kept and logged in full, not answered; any other stanza falls through
 	}
+	iqID := n.attr("id")
+	if !c.canSignalPeer(peer, kind, iqID) {
+		c.s.log().Info("NP signaling rejected: unauthorized peer", "from", c.id.OnlineID, "to", to, "type", kind)
+		if kind != "error" {
+			_ = c.signalingError(n, "forbidden")
+		}
+		return true
+	}
 	from := c.signalingFrom(n.attr("from"))
 	out := n
 	out.Attrs = append([]xml.Attr(nil), n.Attrs...)
@@ -320,10 +457,22 @@ func (c *client) forwardSignaling(n node) bool {
 		out.Attrs = append(out.Attrs, xml.Attr{Name: xml.Name{Local: "from"}, Value: from})
 	}
 	if err := peer.send(encoded(out)); err != nil {
-		c.s.Log.Info("NP signaling forward failed", "from", from, "to", to, "error", err)
+		c.s.log().Info("NP signaling forward failed", "from", from, "to", to, "error", err)
+		if kind != "error" {
+			_ = c.signalingError(n, "recipient-unavailable")
+		}
 		return true
 	}
-	c.s.Log.Info("NP signaling forwarded", "from", from, "to", to, "type", n.attr("type"))
+	if kind == "get" || kind == "set" {
+		c.stateMu.Lock()
+		senderAcct := c.id.AccountID
+		c.stateMu.Unlock()
+		peer.stateMu.Lock()
+		peerAcct := peer.id.AccountID
+		peer.stateMu.Unlock()
+		c.s.recordPendingSignal(senderAcct, peerAcct, iqID)
+	}
+	c.s.log().Info("NP signaling forwarded", "from", from, "to", to, "type", kind)
 	return true
 }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.16 - 2026-12-15
+
+- RT stream: restrict `netinfo`, `udpp2p`, and signaling `result`/`error` IQ forwarding to authorized peers (friends on the roster with interaction allowed, peers sharing an active room/session when tracked, or one-time replies to a live pending signaling IQ ID sent by the recipient to the sender). Reject unauthorized stranger signaling with an XMPP `<iq type="error">` (`forbidden`).
+- RT stream: return an XMPP `<iq type="error">` (`recipient-unavailable`) to the sender when `peer.send` fails during signaling forwarding so consoles do not hang waiting for a reply.
+
 ## 0.4.14 - 2026-12-02
 
 - RT stream: forwarded NP signaling stanzas (`udpp2p`, `netinfo`, and bare `result`/`error` acks) now stamp `from=` with the sender's NpId-option JID (`<online>@<cc>.np.np.playstation.net/<res>`) instead of its doubled-country stream JID (`<cc>.<cc>.np.playstation.net`), matching firmware 4.93's global own NpId (`<cc>np<res>`, `private protocol notes` §41-§42, prds#164). Real PS3/Pier consoles omit `from=` on outgoing signaling stanzas and now see each peer's matching NpId during simultaneous open without creating unreferenced connections or returning error `0e`. Headless relays that explicitly supply their authenticated stream JID in `from=` keep it (preserving compatibility with `minecraft`/`terraria` cross-play legs whose Matching2 login carries `<cc><cc>ps3`), while spoofed or foreign `from=` attributes are always overwritten. Also serializes `c.jid` updates under `stateMu` and skips unbound peers in signaling lookup.
