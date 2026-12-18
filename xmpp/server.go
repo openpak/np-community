@@ -16,6 +16,9 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"openpak/np-common/ticket"
 	"openpak/np-community/community"
 )
@@ -529,7 +532,13 @@ func (c *client) handle(ctx context.Context, n node) error {
 						return c.iqError(n, "not-allowed")
 					}
 					target, e := c.s.Service.ResolveTarget(ctx, c.id.AccountID, item.attr("jid"))
-					if e != nil || c.s.Service.Core.RemoveFriend(ctx, c.id.AccountID, target) != nil {
+					if e != nil {
+						return c.iqError(n, "service-unavailable")
+					}
+					if e := c.s.Service.Core.RemoveFriend(ctx, c.id.AccountID, target); e != nil {
+						if status.Code(e) == codes.PermissionDenied {
+							return c.iqError(n, "forbidden")
+						}
 						return c.iqError(n, "service-unavailable")
 					}
 				}
@@ -658,6 +667,9 @@ func (c *client) onPresence(ctx context.Context, n node) error {
 			e = c.s.Service.Core.RemoveFriend(ctx, c.id.AccountID, target)
 		}
 		if e != nil {
+			if status.Code(e) == codes.PermissionDenied {
+				return c.refresh(ctx)
+			}
 			return e
 		}
 		return c.refresh(ctx)
