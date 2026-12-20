@@ -61,8 +61,8 @@ the firmware cannot parse leaves the item always valid.
 - `cmd/np-avatar-backfill` copies the website's deterministic default PNGs (both sizes) into the core for accounts with
   no avatar; existing avatars are skipped.
 - Online friend status uses the core session namespace for the console name and the reported client for known emulator
-  names, such as `Online on Switch (Harbor)` or `Online on PS3 (Pier)`. Hardware and unknown clients omit the
-  parentheses. Reported title IDs follow the platform label when present.
+  names, such as `Online on Switch (Harbor)`, `Online on Switch (LemoNX)`, or `Online on PS3 (Pier)`. Hardware and
+  unknown clients omit the parentheses. Reported title IDs follow the platform label when present.
 
 ## Friend messages
 

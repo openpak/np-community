@@ -302,7 +302,7 @@ func TestOfflineActivityUsesUTC(t *testing.T) {
 
 func TestPresenceDisplayName(t *testing.T) {
 	for _, tc := range []struct{ namespace, client, want string }{
-		{"switch", "harbor", "Harbor"}, {"np", "pier", "Pier"},
+		{"switch", "harbor", "Harbor"}, {"switch", "lemonx", "LemoNX"}, {"np", "pier", "Pier"},
 		{"xbox360", "wharf", "Wharf"}, {"wiiu", "cemu", "Cemu"},
 		{"wii", "dolphin", "Dolphin"}, {"wii", "", "Wii"},
 		{"wiiu", "", "Wii U"}, {"switch", "", "Switch"},

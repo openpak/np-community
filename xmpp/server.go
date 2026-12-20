@@ -863,7 +863,7 @@ func presenceStatus(namespace, client, title string) string {
 		platform = "OpenPak"
 	}
 	emulator := map[string]string{
-		"harbor": "Harbor", "pier": "Pier", "wharf": "Wharf", "cemu": "Cemu",
+		"harbor": "Harbor", "lemonx": "LemoNX", "pier": "Pier", "wharf": "Wharf", "cemu": "Cemu",
 		"azahar": "Azahar", "dolphin": "Dolphin", "melonds": "melonDS",
 	}[strings.ToLower(strings.TrimSpace(client))]
 	if emulator != "" {
