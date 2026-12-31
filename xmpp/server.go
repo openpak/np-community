@@ -862,10 +862,30 @@ func presenceStatus(namespace, client, title string) string {
 	if platform == "" {
 		platform = "OpenPak"
 	}
+	cSlug := strings.ToLower(strings.TrimSpace(client))
 	emulator := map[string]string{
-		"harbor": "Harbor", "lemonx": "LemoNX", "pier": "Pier", "wharf": "Wharf", "cemu": "Cemu",
+		"harbor": "Harbor", "lemonx": "LemoNX", "quay": "Quay", "marina": "Marina", "berth": "Berth",
+		"pier": "Pier", "wharf": "Wharf", "cemu": "Cemu",
 		"azahar": "Azahar", "dolphin": "Dolphin", "melonds": "melonDS",
-	}[strings.ToLower(strings.TrimSpace(client))]
+		"recomp": "Recomp", "recomp-horizons": "Project Horizons", "recomp-nxnative": "nxnative",
+		"recomp-droidplay": "DroidPlay", "recomp-mhgu": "MHGU Recomp", "recomp-opensmash": "OpenSmash",
+		"recomp-mk8dx": "Racing 8 DX", "recomp-superstars": "Superstars Recomp",
+		"recomp-smo": "SMO Recomp", "recomp-sp2": "Splatoon 2 Recomp",
+		"recomp-wonder": "Super Mario Wonder Recomp", "recomp-swsh": "SwSh Recomp",
+	}[cSlug]
+	if emulator == "" && strings.HasPrefix(cSlug, "recomp-") && len(cSlug) > len("recomp-") {
+		parts := strings.FieldsFunc(strings.TrimPrefix(cSlug, "recomp-"), func(r rune) bool { return r == '-' || r == '_' })
+		for i, p := range parts {
+			if p != "" {
+				parts[i] = strings.ToUpper(p[:1]) + p[1:]
+			}
+		}
+		if len(parts) > 0 {
+			emulator = strings.Join(parts, " ")
+		} else {
+			emulator = "Recomp"
+		}
+	}
 	if emulator != "" {
 		platform = emulator
 	}
